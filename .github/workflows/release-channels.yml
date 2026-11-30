@@ -117,4 +117,9 @@ jobs:
           else
             echo "Creating release $TAG"
             gh release create "$TAG" "${assets[@]}" "${create_flags[@]}"
+            # --target creates missing tags, but leaves an existing tag in place.
+            if git show-ref --verify --quiet "refs/tags/$TAG" && [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$GITHUB_SHA" ]]; then
+              git tag -f "$TAG" "$GITHUB_SHA"
+              git push origin "refs/tags/$TAG" --force
+            fi
           fi

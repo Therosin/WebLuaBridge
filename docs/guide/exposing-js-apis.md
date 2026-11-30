@@ -89,11 +89,11 @@ await bridge.Set("Dynamic", dynamic);
 
 ```ts
 const validator = new LuaClass({ name: "Validator" })
-  .newIndex((self, key: string, value: unknown) => {
+  .newIndex((_self, key: string, value: unknown) => {
     if (typeof value !== "number") {
       throw new Error(`Key '${key}' must be a number`);
     }
-    self[key] = value;
+    // Valid writes are accepted and discarded; this handler stores no value.
   });
 
 await bridge.Set("Validator", validator);
@@ -254,7 +254,7 @@ const docs = bindingDocs(MathBindings);
 // { className, namespace, readonly, callable, methods: [...] }
 ```
 
-Each method entry includes `luaName`, `methodName`, `role` (`"method" | "call" | "index" | "newIndex"`), and any supplied `description`, `args`, `returnType`, `isMethod`, and `isAsync`.
+Each method entry includes `name`, `sourceName`, `role` (`"method" | "call" | "index" | "newIndex"`), and any supplied `description`, `args`, `returnType`, `isMethod`, and `isAsync`.
 
 ---
 

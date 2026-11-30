@@ -42,9 +42,7 @@ Expose a read-only `fx` namespace so Lua scripts can apply clamped damage cleanl
 class FxBindings extends LuaBindings {
   @LuaBinding({ name: "damage" })
   static damage(target: Entity, amount: number): number {
-    const dealt = Math.min(target.hp, amount);
-    target.hp -= dealt;
-    return dealt;
+    return Math.min(target.hp, amount);
   }
 }
 ```
@@ -70,7 +68,7 @@ function Update(dt)
   for i = 2, #game.entities do
     local enemy = game.entities[i]
     if enemy.hp > 0 and hero.hp > 0 then
-      local dealt = fx.damage(hero, dt * 5)
+      hero.hp = hero.hp - fx.damage(hero, dt * 5)
       if hero.hp <= 0 then
         Events:Emit("hero:defeated", game.time)
       end
@@ -107,9 +105,7 @@ interface Entity {
 class FxBindings extends LuaBindings {
   @LuaBinding({ name: "damage" })
   static damage(target: Entity, amount: number): number {
-    const dealt = Math.min(target.hp, amount);
-    target.hp -= dealt;
-    return dealt;
+    return Math.min(target.hp, amount);
   }
 }
 
@@ -146,7 +142,7 @@ await bridge.mountFile("init.lua", `
     for i = 2, #game.entities do
       local monster = game.entities[i]
       if monster.hp > 0 and hero.hp > 0 then
-        fx.damage(hero, dt * 3)
+        hero.hp = hero.hp - fx.damage(hero, dt * 3)
         if hero.hp <= 0 then
           Events:Emit("hero:defeated", game.time)
         end
@@ -174,4 +170,4 @@ await bridge.shutdown();
 
 - **Lifecycle hooks** (`OnInit` → `Update(dt)` → `OnShutdown`) structure continuous simulations cleanly.
 - **`shutdown()` closes the bridge** after calling `OnShutdown()`, so no extra `bridge.close()` call is required.
-- **Custom bindings + events** let Lua drive simulation ticks while the TypeScript host owns clamped state mutations and reactions.
+- **Custom bindings + events** let Lua drive simulation ticks while TypeScript calculates the clamped damage and Lua updates the entity.

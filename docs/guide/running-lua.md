@@ -89,14 +89,14 @@ try {
 ```
 
 ::: info Lock reentrancy
-Nested async calls made from inside a `withExecutionLock()` callback (or from a JS binding invoked by Lua) reuse the active lock context automatically via `AsyncLocalStorage` (where available) and a synchronous reentrancy guard, so they do not deadlock.
+With `AsyncLocalStorage`, nested calls reuse the lock across awaits. In browsers without async context storage, only synchronous reentry is detected. If the callback awaits and then awaits `bridge.execute()`, that call queues behind its own callback and can deadlock. Run the work in a single bridge operation or release the lock before making the next call.
 :::
 
 ## Awaiting Promises inside Lua callbacks (`async()`)
 
 Lua code can await JavaScript Promises directly using `:await()`. However, when JavaScript invokes a Lua callback asynchronously later (such as a timer callback), Lua cannot yield across the JS boundary on its own.
 
-Wrap those callbacks with the built-in global `async()` trampoline:
+For this example, create the bridge with `{ bindings: [timersBindings] }` and inject a global `fetchValue` function that returns a Promise. Wrap the timer callback with the built-in `async()` trampoline:
 
 ```lua
 timers.setTimeout(async(function()

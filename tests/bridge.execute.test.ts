@@ -57,3 +57,18 @@ Deno.test('bridge: constructor preserves globals named runtime and globals', asy
         bridge.close();
     }
 });
+
+Deno.test('close invalidates pending init without closing a replacement engine', async () => {
+    const bridge = new LuaBridge();
+    const pending = bridge.init();
+    bridge.close();
+    bridge.reopen();
+    const replacement = bridge.init();
+    try {
+        await assertRejects(() => pending);
+        await replacement;
+        assertEquals(await bridge.execute('return 42'), 42);
+    } finally {
+        bridge.close();
+    }
+});

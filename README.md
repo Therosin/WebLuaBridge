@@ -25,6 +25,12 @@ Powered by [wasmoon](https://github.com/ceifa/wasmoon) (Lua 5.4 compiled to WebA
 
 ## Quick start
 
+For the Deno remote import below, add the bridge’s Wasmoon dependency to your project’s `deno.json`:
+
+```json
+{ "imports": { "wasmoon": "npm:wasmoon@1.16.0" } }
+```
+
 ```ts
 import { createLuaBridge } from "https://raw.githubusercontent.com/Therosin/WebLuaBridge/main/mod.ts";
 

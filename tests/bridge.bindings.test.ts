@@ -1024,6 +1024,7 @@ Deno.test('binding context keeps the stable bridge and withExecutionLock support
         const first = bridge.withExecutionLock(async () => {
             lockOrder.push('first-start');
             await gate;
+            assertEquals(await bridge.execute('return 42'), 42);
             lockOrder.push('first-end');
         });
         const second = bridge.withExecutionLock(() => Promise.resolve().then(() => lockOrder.push('second')));

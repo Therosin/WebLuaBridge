@@ -88,13 +88,14 @@ once()  -- "Ran!"
 
 ## `ReadOnly(table)`
 
-Create an empty proxy table backed by `table` with a protected `__newindex` guard so writes throw `"Attempt to modify read-only table"`:
+Create an empty proxy table backed by `table` with a protected `__newindex` guard so ordinary assignments throw `"Attempt to modify read-only table"`:
 
 ```lua
 local data = { x = 10, y = 20 }
 local ro = ReadOnly(data)
 
 print(ro.x) -- 10
+-- rawset(ro, "x", 99) bypasses the guard; subsequent ro.x reads would return 99.
 ro.x = 99   -- error: Attempt to modify read-only table
 ```
 
@@ -127,8 +128,9 @@ Static members defined in the second argument cannot be overwritten on instances
 Nil-safe tuple packing and unpacking helpers using `.n` to preserve argument count:
 
 ```lua
-local t = pack(1, nil, 3)  -- { 1, nil, 3, n = 3 }
-local a, b, c = unpackn(t) -- 1, nil, 3
+local common = require("common")
+local t = common.pack(1, nil, 3)  -- { 1, nil, 3, n = 3 }
+local a, b, c = common.unpackn(t) -- 1, nil, 3
 ```
 
 ## `ResolvePath(path)`
@@ -136,6 +138,7 @@ local a, b, c = unpackn(t) -- 1, nil, 3
 Resolve a dot-delimited path starting at `_G` into `(parentTable, finalKey)`:
 
 ```lua
-local obj, key = ResolvePath("math.sin")
+local common = require("common")
+local obj, key = common.ResolvePath("math.sin")
 -- obj == math, key == "sin"
 ```

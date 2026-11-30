@@ -232,7 +232,10 @@ return __chunk()
                         cursor = (cursor as Record<string, unknown>)[part];
                     }
                     if (typeof cursor === 'function') {
-                        return (cursor as (...a: unknown[]) => T).apply(parent, normalizeArgs(args));
+                        const fn = cursor as (...a: unknown[]) => T;
+                        return await this.deps.withExecutionLock(() =>
+                            Promise.resolve(fn.apply(parent, normalizeArgs(args)))
+                        );
                     }
 
                     const wrappedCode = `${scopeCodePrefix}

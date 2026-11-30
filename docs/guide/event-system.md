@@ -109,7 +109,7 @@ bridge.emit("from-js", "hello from JS");
 
 ## Typed events in TypeScript
 
-Pass an event map as the second generic parameter to `createLuaBridge<TGlobals, TEvents>()` for compile-time validation of event names and argument tuples:
+Pass an event map as the second generic parameter to `createLuaBridge<TGlobals, TEvents>()` to get typed event names and argument tuples. The dynamic overload `emit(event: string, ...args: unknown[])` also accepts calls with unknown names or mismatched arguments:
 
 ```ts
 type MyEvents = {

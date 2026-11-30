@@ -5,7 +5,7 @@ description: Isolate Lua script state and namespaces per plugin or module using 
 
 # Scoped Execution
 
-`bridge.useEnvironment(env, options?)` creates a `LuaExecutionContext` backed by a JavaScript object. Lua code executed inside the scope reads from `env` first and falls back to `_G`, while every global write stays inside `env`.
+`bridge.useEnvironment(env, options?)` creates a `LuaExecutionContext` backed by a JavaScript object. Lua code executed inside the scope reads from `env` first and falls back to `_G`, while ordinary unqualified assignments write to `env`.
 
 ```mermaid
 flowchart LR
@@ -16,7 +16,7 @@ flowchart LR
 ```
 
 ::: warning State isolation, not a security sandbox
-`useEnvironment()` isolates **state and namespaces** so plugins do not overwrite `_G` or each other's globals. Because missing reads still fall back to `_G`, code inside a scope can read global standard libraries and shared globals unless you restrict `_G` separately (for example with `openStandardLibs: false`).
+An assignment such as `x = 1` stays in the scope. Mutating a shared object does not: for example, `scope.execute("_G.x = 1")` writes to the fallback global table, so other scopes can observe the change.
 :::
 
 ## Basic usage

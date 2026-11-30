@@ -73,7 +73,7 @@ const bridge = await createLuaBridge({}, {
 
 ## Browser entry point
 
-`browser/entry.ts` re-exports the full public WebLuaBridge API while automatically wiring the inlined `WASM_URI` when no custom `wasmUri` is provided. The esbuild pipeline targets `es2020` ESM for browsers and Node 18+.
+`browser/entry.ts` re-exports the full public WebLuaBridge API and its `createLuaBridge()` always uses the embedded `WASM_URI`, even if you pass `wasmUri`. Import from `mod.ts` to supply a custom WASM asset. The esbuild pipeline targets `es2020` ESM for browsers and Node 18+.
 
 ## Environment caveats
 
@@ -81,7 +81,7 @@ const bridge = await createLuaBridge({}, {
 |---|---|
 | No host filesystem access in browsers | Use `mountFile()` or `options.files` for in-memory scripts and modules |
 | Long Lua chunks block the UI thread | Keep per-call work bounded and set `functionTimeout` |
-| Self-contained bundle includes WASM | Serve `webluabridge.bundle.min.js` compressed (gzip/brotli), or load WASM separately via `wasmUri` |
+| Self-contained bundle includes WASM | Serve `webluabridge.bundle.min.js` compressed (gzip/brotli), or use `mod.ts` with a separate `wasmUri` |
 
 ## Memory limits and timeouts
 

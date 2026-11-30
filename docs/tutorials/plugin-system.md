@@ -19,7 +19,7 @@ Start with the TypeScript interfaces for the API and environment passed into eac
 // plugin_host.ts
 import {
   createLuaBridge,
-  type LuaBridge,
+  type default as LuaBridge,
   type LuaExecutionContext,
 } from "./mod.ts";
 
@@ -49,6 +49,12 @@ class PluginHost {
   static async create(): Promise<PluginHost> {
     const bridge = await createLuaBridge();
     return new PluginHost(bridge);
+  }
+
+  async call<T = unknown>(name: string, fn: string, ...args: unknown[]): Promise<T> {
+    const scope = this.scopes.get(name);
+    if (!scope) throw new Error(`Plugin not found: ${name}`);
+    return await scope.call<T>(fn, ...args);
   }
 
   async loadPlugin(
@@ -154,7 +160,7 @@ console.log(result); // "Hello, World"
 ```ts
 import {
   createLuaBridge,
-  type LuaBridge,
+  type default as LuaBridge,
   type LuaExecutionContext,
 } from "./mod.ts";
 

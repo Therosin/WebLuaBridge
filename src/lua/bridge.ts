@@ -59,20 +59,22 @@ interface AsyncLockStorage<T> {
     run<R>(store: T, callback: () => R): R;
 }
 
-function createExecutionLockStorage(): AsyncLockStorage<boolean> {
-    const proc = (globalThis as {
-        process?: {
-            getBuiltinModule?: (id: string) => { AsyncLocalStorage?: new <T>() => AsyncLockStorage<T> } | undefined;
+type LockOwner = { active: boolean };
+
+async function createExecutionLockStorage(): Promise<AsyncLockStorage<LockOwner> | undefined> {
+    const host = globalThis as { process?: { versions?: { node?: string } }; Deno?: unknown };
+    if (!host.process?.versions?.node && !host.Deno) return undefined;
+    // Keep this a runtime import: browser bundles must not bundle a Node builtin.
+    const moduleName = 'node:async_hooks';
+    try {
+        const { AsyncLocalStorage } = await import(moduleName) as {
+            AsyncLocalStorage: new <T>() => AsyncLockStorage<T>;
         };
-    }).process;
-    const AsyncLocalStorageCtor = proc?.getBuiltinModule?.('node:async_hooks')?.AsyncLocalStorage;
-    if (typeof AsyncLocalStorageCtor === 'function') {
-        return new AsyncLocalStorageCtor<boolean>();
+        return new AsyncLocalStorage<LockOwner>();
+    } catch {
+        // Browser process shims can advertise Node without providing its builtins.
+        return undefined;
     }
-    return {
-        getStore: () => undefined,
-        run: (_store, callback) => callback(),
-    };
 }
 
 /**
@@ -109,7 +111,11 @@ export class LuaBridge<
     /** Reentrancy guard — true only while a lock-holder synchronously invokes `operation()`. */
     private inLock = false;
     /** Async-context reentrancy tracker so only descendants of the lock-holder bypass the queue. */
-    private lockStorage: AsyncLockStorage<boolean> = createExecutionLockStorage();
+    private lockStorage?: AsyncLockStorage<LockOwner>;
+    private storageReady = createExecutionLockStorage().then((storage) => {
+        this.lockStorage = storage;
+    });
+    private initGeneration = 0;
     /** In-flight initialization promise shared across concurrent `init()` callers. */
     private initPromise: Promise<void> | null = null;
     /** In-flight startup promise shared across concurrent `start()` callers. */
@@ -217,22 +223,29 @@ export class LuaBridge<
         this.checkMemoryLimit();
 
         // Reentrant: already inside this lock's async context or synchronous invocation
-        if (this.lockStorage.getStore() === true || this.inLock) {
+        if (this.lockStorage?.getStore()?.active || this.inLock) {
             return await operation();
         }
 
         const run = this.executionQueue.then(async () => {
+            if (!this.lockStorage) await this.storageReady;
             if (signal?.aborted) {
                 throw new BridgeError('Operation cancelled', ErrorCodes.CANCELLED);
             }
-            return await this.lockStorage.run(true, () => {
+            const invoke = () => {
                 this.inLock = true;
                 try {
                     return operation();
                 } finally {
                     this.inLock = false;
                 }
-            });
+            };
+            const owner = { active: true };
+            try {
+                return await (this.lockStorage ? this.lockStorage.run(owner, invoke) : invoke());
+            } finally {
+                owner.active = false;
+            }
         });
 
         this.executionQueue = run.catch(() => undefined);
@@ -258,19 +271,29 @@ export class LuaBridge<
             return await this.initPromise;
         }
 
-        this.initPromise = this.performInit();
+        const pending = this.performInit(this.initGeneration);
+        this.initPromise = pending;
         try {
-            await this.initPromise;
+            await pending;
         } finally {
-            this.initPromise = null;
+            if (this.initPromise === pending) this.initPromise = null;
         }
     }
 
-    private async performInit(): Promise<void> {
+    private async performInit(generation: number): Promise<void> {
+        let lua: LuaEngine | undefined;
+        const bindings: LuaBindings[] = [];
+        const assertCurrent = () => {
+            if (this.initGeneration !== generation) {
+                throw new BridgeError('Initialization cancelled by close()', ErrorCodes.CANCELLED);
+            }
+        };
         try {
-            this.lua = guardWasmoonReturnStack(
+            lua = guardWasmoonReturnStack(
                 (await this.factory.createEngine(this.runtimeOptions)) as unknown as LuaEngine,
             );
+            assertCurrent();
+            this.lua = lua;
             this.lua.global.set('Events', this.eventsApi);
 
             // Create composed services after engine is available
@@ -299,39 +322,47 @@ export class LuaBridge<
             }
 
             // Reserve `async` for the Lua-to-JS callback trampoline.
-            await this.lua.doString(ASYNC_LUA_SOURCE);
+            await lua.doString(ASYNC_LUA_SOURCE);
+            assertCurrent();
 
             // Mount any pre-configured files via VfsRegistry
             await this.vfs.mountPending();
+            assertCurrent();
 
             // Process bindings before committing initialized state (keep pendingBindings for reopen())
             if (this.pendingBindings.length > 0) {
                 for (const factory of this.pendingBindings) {
                     const binding = factory({ bridge: this });
                     if (binding instanceof LuaBindings) {
-                        await binding.install(this.lua);
-                        this.activeBindings.push(binding);
+                        bindings.push(binding);
+                        assertCurrent();
+                        await binding.install(lua);
+                        assertCurrent();
                     }
                 }
             }
 
+            await this.storageReady;
+            assertCurrent();
+            this.activeBindings = bindings;
             this.state = 'initialized';
         } catch (error) {
-            for (const binding of this.activeBindings) {
+            for (const binding of bindings) {
                 try {
                     binding.close();
                 } catch {
                     // Swallow per-binding cleanup errors
                 }
             }
-            this.activeBindings = [];
             try {
-                this.lua?.global.close();
+                lua?.global.close();
             } catch {
                 // Ignore cleanup failure
             }
-            this.lua = null;
-            this.state = 'new';
+            if (generation === this.initGeneration) {
+                this.lua = null;
+                this.state = 'new';
+            }
             throw toBridgeError('Failed to initialize LuaBridge', error, ErrorCodes.NOT_INITIALIZED);
         }
     }
@@ -342,6 +373,12 @@ export class LuaBridge<
      * Safe to call even when runtime is not initialized.
      */
     close(): void {
+        this.initGeneration++;
+        if (this.initPromise && this.state !== 'initialized') {
+            // The pending initializer owns this engine until its last await settles.
+            this.lua = null;
+        }
+        this.initPromise = null;
         this.stopMainLoop();
 
         // Notify active bindings so they can release resources
