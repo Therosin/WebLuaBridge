@@ -1,211 +1,141 @@
 ---
 title: Common Lua Helpers
-description: Reference for the bundled Lua utility library — Detour, OnlyRunOnce, ReadOnly, Class
-sidebar_position: 4
+description: Reference for the bundled common.lua utility library — Detour, OnlyRunOnce, ReadOnly, Class, pack, unpackn, and ResolvePath.
 ---
 
 # Common Lua Helpers
 
-WebLuaBridge bundles a Lua utility library in `common.lua`. Load it into your bridge to use these helpers from Lua.
+WebLuaBridge bundles `common.lua` with everyday Lua utilities. Load it on demand via `bridge.loadCommon()`.
 
-The `async(callback)` callback trampoline is a built-in global and is available without loading `common.lua`.
+::: info Built-in `async()` global
+The `async(callback)` coroutine trampoline is installed automatically on every bridge runtime and does **not** require `loadCommon()`. See [Running Lua Code](/guide/running-lua#awaiting-promises-inside-lua-callbacks-async).
+:::
 
----
-
-## Loading
+## Loading `common.lua`
 
 ```ts
 const bridge = await createLuaBridge();
 
-// Load as a module for require("common")
+// Load as require("common")
 await bridge.loadCommon();
 
-// Or: load and inject helpers into _G
+// Or load as require("common") AND inject Detour, OnlyRunOnce, ReadOnly, Class into _G
 await bridge.loadCommon(true);
 ```
 
-With `loadCommon(true)`, the helpers become available as global functions.
+When loaded as a module without global injection:
 
----
+```lua
+local common = require("common")
+```
 
-## Detour(path, spec)
+## `Detour(path, spec)`
 
-Hook into any global Lua function with pre/post callbacks — useful for monitoring, debugging, or modifying behavior at runtime.
+Wrap a global or nested Lua function with `precb` and `postcb` hooks, returning a `restore()` function that restores the original implementation:
 
 ```lua
 local restore = Detour("print", {
   precb = function(...)
-    -- Called before the original
-    print("[LOG] About to print: " .. tostring(...))
+    print("[LOG] About to print:", ...)
   end,
   postcb = function(results, ...)
-    -- Called after the original
-  end,
-  catchErrors = true, -- catch errors instead of throwing
-})
-```
-
-**Parameters:**
-- `path` — dot-separated path to the function (e.g., `"math.sin"`, `"print"`)
-- `spec` — table with optional fields: `precb`, `postcb`, `catchErrors`
-
-**Return:** A `restore()` function that undoes the hook.
-
-### Cancelling the original call
-
-Return `true` as the second value from `precb`:
-
-```lua
-Detour("print", {
-  precb = function(msg)
-    if msg == "secret" then
-      return true  -- cancel, don't print "secret"
-    end
-  end
-})
-```
-
-### Full example
-
-```lua
-local restore = Detour("print", {
-  precb = function(...)
-    print("[Hook] Intercepted: " .. tostring(...))
-  end,
-  postcb = function(results, ...)
-    print("[Hook] Original returned:", results)
+    -- results is a packed table of return values
   end,
   catchErrors = true,
 })
 
-print("hello")  -- [Hook] Intercepted: hello → hello → [Hook] Original returned:
-restore()       -- undo the hook
+print("hello")
+restore()
 ```
 
----
+### Cancelling or overriding return values
 
-## OnlyRunOnce(fn, allowReset?)
+Returning `true` as the **first** return value from `precb` cancels the original call and returns any remaining values from `precb`. Likewise, returning `true` as the **first** return value from `postcb` replaces the original return values with the remaining values from `postcb`:
 
-Wrap a function so it executes only once. Subsequent calls are ignored.
+```lua
+local restore = Detour("math.abs", {
+  precb = function(n)
+    if n == 0 then
+      return true, 999 -- cancels math.abs(0) and returns 999
+    end
+  end,
+})
+```
+
+## `OnlyRunOnce(fn, allowReset?)`
+
+Wrap a function so it executes at most once. When `allowReset` is `true`, `OnlyRunOnce` returns **two** values: the wrapped function and a `reset()` function:
 
 ```lua
 local init = OnlyRunOnce(function()
   print("Initializing...")
 end)
 
-init()  -- "Initializing..."
-init()  -- (nothing happens)
-init()  -- (nothing happens)
+init() -- "Initializing..."
+init() -- no-op
 ```
 
-With `allowReset = true`, the returned function has a `.reset()` method:
-
 ```lua
-local once = OnlyRunOnce(function()
+local once, reset = OnlyRunOnce(function()
   print("Ran!")
 end, true)
 
-once()    -- "Ran!"
-once()    -- (nothing)
-once.reset()  -- reset the guard
-once()    -- "Ran!"
+once()  -- "Ran!"
+once()  -- no-op
+reset() -- allow running again
+once()  -- "Ran!"
 ```
 
----
+## `ReadOnly(table)`
 
-## ReadOnly(table)
-
-Create a read-only proxy for any table. Reads work normally; writes throw an error.
+Create an empty proxy table backed by `table` with a protected `__newindex` guard so writes throw `"Attempt to modify read-only table"`:
 
 ```lua
 local data = { x = 10, y = 20 }
 local ro = ReadOnly(data)
 
-print(ro.x)   -- 10
-ro.x = 99     -- Error: Attempt to modify read-only table
+print(ro.x) -- 10
+ro.x = 99   -- error: Attempt to modify read-only table
 ```
 
-The original `data` table remains mutable — `ReadOnly` creates a proxy with a `__newindex` guard.
+## `Class(name, static?)`
 
----
-
-## Class(name, static?)
-
-Simple OOP class builder using metatable-based inheritance.
+Lightweight metatable-based class builder with optional static/inherited members and automatic `init(...)` construction:
 
 ```lua
-local Animal = Class("Animal")
-
-function Animal:speak()
-  return "..."
-end
-
--- Inheritance
-local Dog = Class("Dog", Animal)
-
-function Dog:speak()
-  return "Woof!"
-end
-
-local dog = Dog()
-print(dog:speak())  -- "Woof!"
-```
-
-### Static members
-
-```lua
-local Counter = Class("Counter", {
-  -- Static members (cannot be overwritten on instances)
-  count = 0,
+local Player = Class("Player", {
+  defaultHp = 100,
 })
-
-function Counter:init()
-  self.id = Counter.count
-  Counter.count = Counter.count + 1
-end
-
-local a = Counter()
-local b = Counter()
-print(a.id, b.id)    -- 0, 1
-print(Counter.count)  -- 2
-```
-
-### `init()` convention
-
-If a class defines `init()`, it's called automatically on construction with any arguments:
-
-```lua
-local Player = Class("Player")
 
 function Player:init(name, hp)
   self.name = name
-  self.hp = hp
+  self.hp = hp or Player.defaultHp
 end
 
-local p = Player("Ada", 100)
-print(p.name)  -- "Ada"
+function Player:describe()
+  return self.name .. " (" .. self.hp .. " HP)"
+end
+
+local p = Player("Ada")
+print(p:describe()) -- "Ada (100 HP)"
 ```
 
----
+Static members defined in the second argument cannot be overwritten on instances (`"Cannot modify static member: ..."`).
 
-## pack(...) / unpackn(t)
+## `pack(...)` / `unpackn(t)`
 
-Tuple packing utilities for working with multiple return values.
+Nil-safe tuple packing and unpacking helpers using `.n` to preserve argument count:
 
 ```lua
-local t = pack(1, 2, 3)    -- { 1, 2, 3, n = 3 }
-local a, b, c = unpackn(t) -- 1, 2, 3
+local t = pack(1, nil, 3)  -- { 1, nil, 3, n = 3 }
+local a, b, c = unpackn(t) -- 1, nil, 3
 ```
 
-`pack` creates a table with a `.n` field tracking the original count. `unpackn` reverses the operation.
+## `ResolvePath(path)`
 
----
-
-## ResolvePath(path)
-
-Resolve a dot-separated path to a table and final key. Used internally by `Detour`.
+Resolve a dot-delimited path starting at `_G` into `(parentTable, finalKey)`:
 
 ```lua
 local obj, key = ResolvePath("math.sin")
--- obj = math, key = "sin"
+-- obj == math, key == "sin"
 ```

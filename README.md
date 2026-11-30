@@ -1,8 +1,10 @@
 # WebLuaBridge
 
-Embed a Lua runtime in your TypeScript or JavaScript application — run user scripts, build plugin systems, or add modding support.
+Embed a Lua 5.4 runtime in your TypeScript or JavaScript application — run user scripts, build plugin systems, or add modding support.
 
-Powered by [wasmoon](https://github.com/ceifa/wasmoon) (Lua 5.4 compiled to WebAssembly). Works in Deno, browsers, and any JS runtime that supports WASM.
+Powered by [wasmoon](https://github.com/ceifa/wasmoon) (Lua 5.4 compiled to WebAssembly). Works in Deno, Node.js 18+, Bun, and modern browsers.
+
+**[Documentation Site](https://theros.dev/WebLuaBridge/)** · **[Getting Started](https://theros.dev/WebLuaBridge/guide/getting-started)** · **[API Reference](https://theros.dev/WebLuaBridge/reference/api)**
 
 ---
 
@@ -17,14 +19,14 @@ Powered by [wasmoon](https://github.com/ceifa/wasmoon) (Lua 5.4 compiled to WebA
 - **LuaClass** — builder API for read-only, callable, or custom-indexed Lua tables
 - **Print capture** — redirect Lua `print()` output to your own logger
 - **Common Lua helpers** — bundled `Detour`, `OnlyRunOnce`, `ReadOnly`, `Class` utilities
-- **Browser-ready** — bundle as ESM for in-browser Lua execution
+- **Browser & Node-ready** — self-contained ESM bundle with inlined WASM
 
 ---
 
 ## Quick start
 
 ```ts
-import { createLuaBridge } from "https://raw.githubusercontent.com/Therosin/WebLuaBridge/develop/mod.ts";
+import { createLuaBridge } from "https://raw.githubusercontent.com/Therosin/WebLuaBridge/main/mod.ts";
 
 const bridge = await createLuaBridge();
 try {
@@ -39,20 +41,23 @@ try {
 
 ## Documentation
 
-All docs are in the [`docs/`](./docs/) folder:
+Full documentation is hosted at **[theros.dev/WebLuaBridge](https://theros.dev/WebLuaBridge/)** and authored in [`docs/`](./docs/):
 
-| Topic | File |
+| Topic | Source |
 |---|---|
-| Setup & first steps | [`getting-started.md`](./docs/getting-started.md) |
-| Running Lua code | [`execution.md`](./docs/execution.md) |
-| Event system | [`events.md`](./docs/events.md) |
-| Lifecycle mode | [`lifecycle.md`](./docs/lifecycle.md) |
-| Scoped environments | [`environments.md`](./docs/environments.md) |
-| Globals & state | [`globals.md`](./docs/globals.md) |
-| Bindings & decorators | [`bindings.md`](./docs/bindings.md) |
-| Common Lua helpers | [`common-lua.md`](./docs/common-lua.md) |
-| Debugging & print | [`debugging.md`](./docs/debugging.md) |
-| Browser usage | [`browser.md`](./docs/browser.md) |
+| Guide overview & setup | [`docs/guide/`](./docs/guide/index.md) |
+| Getting started | [`docs/guide/getting-started.md`](./docs/guide/getting-started.md) |
+| Running Lua code | [`docs/guide/running-lua.md`](./docs/guide/running-lua.md) |
+| Sharing data & functions | [`docs/guide/sharing-data.md`](./docs/guide/sharing-data.md) |
+| Scoped execution | [`docs/guide/scoped-execution.md`](./docs/guide/scoped-execution.md) |
+| Event system | [`docs/guide/event-system.md`](./docs/guide/event-system.md) |
+| Lifecycle loop | [`docs/guide/lifecycle.md`](./docs/guide/lifecycle.md) |
+| Exposing JS APIs | [`docs/guide/exposing-js-apis.md`](./docs/guide/exposing-js-apis.md) |
+| Browser & Node bundles | [`docs/guide/browser.md`](./docs/guide/browser.md) |
+| Troubleshooting | [`docs/guide/troubleshooting.md`](./docs/guide/troubleshooting.md) |
+| Tutorials | [`docs/tutorials/`](./docs/tutorials/index.md) |
+| API & options reference | [`docs/reference/`](./docs/reference/index.md) |
+| Architecture & contributing | [`docs/development/`](./docs/development/index.md) |
 
 ---
 
@@ -78,7 +83,7 @@ deno run -A examples/basic-run.ts
 ```sh
 deno task check    # type-check
 deno task test     # run test suite
-deno task build    # check + bundle
+deno task build    # check + test + bundle + Node smoke test
 ```
 
 Vendor bundles are output to `dist/`:

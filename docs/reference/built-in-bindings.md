@@ -1,18 +1,13 @@
 ---
 title: Built-in Bindings
-description: Reference for the built-in binding modules — json, regex, timers, and global helpers
-sidebar_position: 5
+description: Reference for the built-in global, json, regex, and timers binding modules exported by WebLuaBridge.
 ---
 
 # Built-in Bindings
 
-WebLuaBridge ships with ready-made binding modules you can register to give Lua access to JavaScript APIs. The factories (and their classes) are exported from the package root, so no deep imports or extra import-map entries are required.
-
----
+WebLuaBridge exports four ready-made binding factories (and their underlying classes) from `mod.ts`.
 
 ## Registering
-
-Import the shipped factories from `mod.ts` and register them like any other binding factory:
 
 ```ts
 import {
@@ -28,187 +23,75 @@ const bridge = await createLuaBridge({}, {
 });
 ```
 
-The underlying classes (`GlobalBindings`, `JsonBindings`, `RegexBindings`, `TimerBindings`) are exported as well if you need to subclass or reference them.
-
-`json`, `regex`, and `timers` install their namespaces as **read-only**, so authored Lua cannot overwrite or remove their functions. `globalBindings` is the exception: Lua cannot intercept assignment to an existing `_G` key, so global functions cannot be protected — put immutability-critical APIs behind a namespace instead.
+`jsonBindings`, `regexBindings`, and `timersBindings` install read-only namespaces so Lua scripts cannot overwrite or remove their functions. `globalBindings` installs directly into `_G` (which cannot be made read-only in Lua).
 
 ---
 
-## Global helpers
+## Global helpers (`globalBindings` / `GlobalBindings`)
 
-**Namespace:** `_G` (no namespace — functions are global)
+**Namespace:** `_G`
 
-### js_type(value)
-
-Returns the JavaScript type of a value as a string. Arrays, `Map`s, and `Set`s are distinguished from plain objects.
-
-```lua
-print(js_type(42))         -- "number"
-print(js_type("hello"))    -- "string"
-print(js_type(true))       -- "boolean"
-print(js_type({1, 2, 3}))  -- "array"  (indexed Lua tables convert to JS arrays)
-print(js_type({}))         -- "object" (string-keyed tables convert to JS objects)
-```
-
-### js_len(value)
-
-Returns the length of a value using JavaScript's `.length` property.
-
-```lua
-print(js_len("hello"))     -- 5
-print(js_len({1, 2, 3}))  -- 3
-```
-
-### js_true()
-
-Returns the JavaScript `true` value (distinct from Lua's `true`).
-
-```lua
-local t = js_true()
-```
-
-### js_null(value)
-
-Returns `true` only when the value is JavaScript `null` (for example, a Lua `nil` that crossed back into JavaScript).
-
-```lua
-print(js_null(nil))   -- true
-print(js_null(0))     -- false
-```
+| Lua function | Description | Example |
+|---|---|---|
+| `js_type(value)` | Returns JS type (`"array"`, `"map"`, `"set"`, `"number"`, `"string"`, `"boolean"`, `"object"`, etc.) | `js_type({1, 2, 3})` → `"array"` |
+| `js_len(value)` | Length of a string, array, or object key count | `js_len("hello")` → `5` |
+| `js_true()` | Returns JavaScript `true` | `js_true()` → `true` |
+| `js_null(value)` | Returns `true` only when `value` is JavaScript `null` | `js_null(nil)` → `true` |
 
 ---
 
-## json
+## `json` (`jsonBindings` / `JsonBindings`)
 
-**Namespace:** `json`
+**Namespace:** `json` (read-only)
 
-### json.stringify(value)
-
-Serialize a Lua value to a JSON string.
-
-```lua
-local str = json.stringify({ name = "Ada", score = 100 })
--- '{"name":"Ada","score":100}'
-```
-
-### json.parse(str)
-
-Parse a JSON string into a Lua table.
-
-```lua
-local t = json.parse('{"name":"Ada","score":100}')
-print(t.name)  -- "Ada"
-```
-
-### json.encode(value)
-
-Alias for `json.stringify()`.
-
-### json.decode(str)
-
-Alias for `json.parse()`.
+| Lua function | Description | Example |
+|---|---|---|
+| `json.stringify(value)` | Serialize Lua value to JSON (`"null"` for `undefined`/functions) | `json.stringify({ name = "Ada" })` |
+| `json.parse(str)` | Parse a JSON string into a Lua table or primitive | `json.parse('{"name":"Ada"}')` |
+| `json.encode(value)` | Alias for `json.stringify(value)` | `json.encode({ a = 1 })` |
+| `json.decode(str)` | Alias for `json.parse(str)` | `json.decode('[1,2,3]')` |
 
 ---
 
-## regex
+## `regex` (`regexBindings` / `RegexBindings`)
 
-**Namespace:** `regex`
+**Namespace:** `regex` (read-only)
 
-### regex.match(str, pattern)
+All `regex` functions take the **subject string first** and the **pattern second**, matching Lua's `string.find(str, pattern)` and JavaScript's `str.match(pattern)`:
 
-Returns the first match of a JavaScript regular expression.
-
-```lua
-local result = regex.match("hello world", "hello")
--- "hello"
-```
-
-### regex.test(str, pattern)
-
-Returns `true` if the pattern matches anywhere in the string.
-
-```lua
-local found = regex.test("hello world", "world")
--- true
-```
-
-### regex.replace(str, pattern, replacement)
-
-Replace the first occurrence of the pattern.
-
-```lua
-local result = regex.replace("hello world", "world", "Lua")
--- "hello Lua"
-```
-
-### regex.replaceAll(str, pattern, replacement)
-
-Replace all occurrences of the pattern.
-
-```lua
-local result = regex.replaceAll("a-b-c", "-", "/")
--- "a/b/c"
-```
-
-### regex.split(str, pattern)
-
-Split the string by the pattern.
-
-```lua
-local parts = regex.split("a,b,c", ",")
--- { "a", "b", "c" }
-```
+| Lua function | Description | Example |
+|---|---|---|
+| `regex.match(str, pattern)` | First match array (including capture groups) or `nil` | `regex.match("a@b", "(\\w+)@(\\w+)")` → `{"a@b", "a", "b"}` |
+| `regex.test(str, pattern)` | `true` if `pattern` matches anywhere in `str` | `regex.test("hello world", "^hello")` → `true` |
+| `regex.replace(str, pattern, replacement)` | Replace the first match | `regex.replace("hello world", "world", "Lua")` |
+| `regex.replaceAll(str, pattern, replacement)` | Replace all matches (`g` flag added automatically) | `regex.replaceAll("a-b-c", "-", "/")` → `"a/b/c"` |
+| `regex.split(str, pattern)` | Split `str` by `pattern` | `regex.split("a,b,c", ",")` → `{"a", "b", "c"}` |
 
 ---
 
-## timers
+## `timers` (`timersBindings` / `TimerBindings`)
 
-**Namespace:** `timers`
+**Namespace:** `timers` (read-only)
 
-### timers.setTimeout(fn, delayMs)
+Tracked, cancellable timers that clean up automatically when `bridge.close()` is called:
 
-Call a function after a delay (in milliseconds).
+| Lua function | Description |
+|---|---|
+| `timers.setTimeout(fn, delayMs)` | Schedule `fn` once after `delayMs` ms; returns numeric timer ID |
+| `timers.setInterval(fn, intervalMs)` | Schedule `fn` repeatedly every `intervalMs` ms; returns numeric timer ID |
+| `timers.clearTimeout(id)` | Cancel a pending timeout (no-op if unknown or already fired) |
+| `timers.clearInterval(id)` | Cancel an active interval (no-op if unknown or already cleared) |
+| `timers.clearAll()` | Cancel all pending timeouts and intervals |
+| `timers.activeCount()` | Number of currently active timers |
 
-```lua
-timers.setTimeout(function()
-  print("Delayed hello!")
-end, 1000)
-```
+### Async callbacks and error handling
 
-### timers.setInterval(fn, intervalMs)
-
-Call a function repeatedly at an interval (in milliseconds). Returns an ID usable with `clearTimeout`/`clearInterval`.
-
-```lua
-local id = timers.setInterval(function()
-  print("Tick...")
-end, 500)
-
--- Later:
-timers.clearInterval(id)
-```
-
-### timers.clearTimeout(id)
-
-Cancel a pending timeout.
-
-### timers.clearInterval(id)
-
-Cancel a repeating interval.
-
-### timers.clearAll()
-
-Cancel all pending timers and intervals.
-
-```lua
-timers.clearAll()
-```
-
-### timers.activeCount()
-
-Get the number of currently active timers/intervals.
-
-```lua
-local count = timers.activeCount()
-print(count .. " active timers")
-```
+- Wrap timer callbacks that call `:await()` with the built-in global `async()`:
+  ```lua
+  timers.setTimeout(async(function()
+    local val = fetchValue():await()
+    print(val)
+  end), 500)
+  ```
+- Exceptions or rejected Promises inside timer callbacks are emitted on the bridge as `timer:error` events (`bridge.on("timer:error", ...)`). Throwing intervals are automatically stopped to prevent error loops.
+- `bridge.close()` cancels all active timers via `TimerBindings.close()`.

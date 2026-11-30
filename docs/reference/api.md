@@ -1,52 +1,66 @@
 ---
 title: API Reference
-description: Complete reference for all WebLuaBridge exports, methods, and types
-sidebar_position: 1
+description: Complete reference for all WebLuaBridge exports, LuaBridge methods, LuaClass, decorators, and TypeScript types.
 ---
 
 # API Reference
 
-## Exports
-
-Import from the module entry point:
+## Exports (`mod.ts`)
 
 ```ts
 import {
-  // Functions
+  // Factory & one-shot helpers
   createLuaBridge,
   runLuaCode,
-  LuaBinder,
-  LuaBinding,
 
-  // Classes
+  // Classes & errors
   LuaBridge,
   LuaBindings,
   LuaClass,
   BridgeError,
-
-  // Constants
   ErrorCodes,
+
+  // Decorators & metadata
+  LuaBinder,
+  LuaBinding,
+  LuaCall,
+  LuaIndex,
+  LuaNewIndex,
+  bindingDocs,
+
+  // Built-in binding factories & classes
+  globalBindings,
+  GlobalBindings,
+  jsonBindings,
+  JsonBindings,
+  regexBindings,
+  RegexBindings,
+  timersBindings,
+  TimerBindings,
 } from "./mod.ts";
 ```
 
+Type exports include `BindingContext`, `ErrorCode`, `EventHandler`, `LuaBinderOptions`, `LuaBindingClass`, `LuaBindingDocs`, `LuaBindingFactory`, `LuaBindingMethodDocs`, `LuaBindingOptions`, `LuaBindingRole`, `LuaBridgeEventApi`, `LuaBridgeEventMap`, `LuaBridgeGlobals`, `LuaBridgeOptions`, `LuaEngineLike`, `LuaExecutionContext`, `LuaRuntimeOptions`, and `RuntimeStartOptions`.
+
 ---
 
-## createLuaBridge()
+## `createLuaBridge()`
 
-Create and initialize a new LuaBridge.
+Create and initialize a new `LuaBridge`.
 
 ```ts
-function createLuaBridge<TGlobals, TEvents>(
+function createLuaBridge<
+  TGlobals extends LuaBridgeGlobals = LuaBridgeGlobals,
+  TEvents extends LuaBridgeEventMap = LuaBridgeEventMap,
+>(
   globals?: TGlobals,
   options?: LuaBridgeOptions,
 ): Promise<LuaBridge<TGlobals, TEvents>>
 ```
 
-**Type parameters:**
-- `TGlobals` — shape of injected globals for typed `Get`/`Set` (default: `Record<string, unknown>`)
-- `TEvents` — typed event payload map for `on`/`off`/`emit` (default: `Record<string, unknown[]>`)
+- `TGlobals` — shape of injected globals for typed `Get` (default: `Record<string, unknown>`)
+- `TEvents` — typed event payload map for `on` / `off` / `emit` (default: `Record<string, unknown[]>`)
 
-**Example:**
 ```ts
 const bridge = await createLuaBridge(
   { appName: "MyApp" },
@@ -56,300 +70,227 @@ const bridge = await createLuaBridge(
 
 ---
 
-## runLuaCode()
+## `runLuaCode()`
 
-Execute Lua code in a temporary bridge that closes automatically.
+Execute Lua source in a temporary bridge that closes automatically before the returned promise settles.
 
 ```ts
-function runLuaCode<T>(code: string, ...args: unknown[]): Promise<T>
+function runLuaCode<T = unknown>(code: string, ...args: unknown[]): Promise<T>
 ```
 
-The bridge is created, executes your code, and is closed before the promise settles.
-
-**Example:**
 ```ts
-const result = await runLuaCode("return 1 + 2 + 3"); // 6
-const greet = await runLuaCode("return 'Hello, ' .. ...", "World"); // "Hello, World"
+const sum = await runLuaCode<number>("return 1 + 2 + 3"); // 6
+const greet = await runLuaCode<string>("return 'Hello, ' .. ...", "World"); // "Hello, World"
 ```
 
 ---
 
-## LuaBridge
+## `LuaBridge`
 
 ### Constructor
 
 ```ts
-new LuaBridge<TGlobals, TEvents>(globals?, options?)
+new LuaBridge<TGlobals, TEvents>(globals?: TGlobals, options?: LuaBridgeOptions)
 ```
 
-You normally don't call this directly — use `createLuaBridge()` instead.
+Prefer `createLuaBridge()` unless you need to construct the instance before calling `await bridge.init()`.
 
----
+### Initialization & lifecycle
 
-### Initialization and lifecycle
+#### `init()`
 
-#### init()
-
-Initialize the Lua runtime and inject bridge APIs. Safe to call multiple times.
+Initialize the Lua runtime, inject `Events`, globals, the `async()` helper, pending `files`, and `bindings`. Safe to call concurrently or multiple times.
 
 ```ts
 async init(): Promise<void>
 ```
 
-#### close()
+#### `close()`
 
-Stop the loop, clean up bindings, and close the runtime. Safe to call even when not initialized.
+Stop the update loop, call `close()` on active bindings, and close the Lua runtime. Safe to call when already closed or uninitialized.
 
 ```ts
 close(): void
 ```
 
-#### reopen()
+#### `reopen()`
 
-Reopen a closed bridge so it can be re-initialized via `init()`. Event listeners and VFS state are preserved.
+Reset a `'closed'` bridge back to `'new'` so `init()` or `start()` can be called again. Mounted files, event listeners, binding factories, and cached globals (including dotted writes via `Set()`) are preserved.
 
 ```ts
-reopen(): boolean // true if bridge was in closed state
+reopen(): boolean
 ```
 
-#### isStarted()
+#### `start()`
 
-Check if the lifecycle mode is active (after `start()`, before `shutdown()`).
+Initialize (if needed), run mounted `init.lua` (if present), call `_G.OnInit()` (if defined), and start the `Update(dt)` loop.
+
+```ts
+async start(options?: RuntimeStartOptions): Promise<void>
+```
+
+#### `shutdown()`
+
+Stop the update loop, call `_G.OnShutdown()` (if defined), and close the runtime.
+
+```ts
+async shutdown(): Promise<void>
+```
+
+#### `startMainLoop()` / `stopMainLoop()`
+
+Start or stop the `Update(dt)` interval loop independently of `start()` / `shutdown()`.
+
+```ts
+startMainLoop(intervalMs?: number): boolean
+stopMainLoop(): boolean
+```
+
+#### `isStarted()` / `isMainLoopActive()`
 
 ```ts
 isStarted(): boolean
-```
-
-#### isMainLoopActive()
-
-Check if the update loop is running.
-
-```ts
 isMainLoopActive(): boolean
 ```
 
 ---
 
-### Running Lua code
+### Execution & concurrency
 
-#### execute()
+#### `withExecutionLock()`
 
-Execute a Lua string asynchronously.
+Execute an async operation under the bridge's serial execution lock. Rejects with `BridgeError` (`ErrorCodes.CANCELLED`) if `signal` is aborted before execution starts, or `ErrorCodes.MEMORY` if `traceAllocations` + `setMemoryMax()` are active and heap usage exceeds 90%.
 
-```ts
-async execute<T>(code: string, ...args: unknown[]): Promise<T>
-```
-
-Passes additional args as Lua varargs (`...`).
-
-**Example:**
-```ts
-const result = await bridge.execute("return 40 + 2"); // 42
-const multi = await bridge.execute("return 1, 2, 3"); // [1, 2, 3]
-```
-
-#### executeRaw()
-
-Execute Lua source synchronously, bypassing the execution lock.
-
-⚠️ Use only when async execution is not possible. Can cause race conditions if async operations are in flight.
+Reentrant calls inside the same async execution context or synchronous invocation bypass queueing to avoid deadlocks.
 
 ```ts
-executeRaw<T>(code: string): T
+async withExecutionLock<T>(
+  operation: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T>
 ```
 
-#### call()
+#### `execute()`
 
-Call a named Lua global function directly.
+Execute a Lua string asynchronously under the execution lock. Additional arguments become Lua varargs (`...`).
 
 ```ts
-async call<T>(name: string, ...args: unknown[]): Promise<T>
+async execute<T = unknown>(code: string, ...args: unknown[]): Promise<T>
 ```
 
-**Example:**
-```ts
-await bridge.execute("function add(a, b) return a + b end");
-const sum = await bridge.call<number>("add", 20, 22); // 42
-```
+#### `executeRaw()`
 
-#### executeFile()
-
-Execute a mounted Lua file.
+Execute Lua source synchronously, bypassing `withExecutionLock()`.
 
 ```ts
-async executeFile<T>(file: string, ...args: unknown[]): Promise<T>
+executeRaw<T = unknown>(code: string): T
 ```
 
-#### executeFileRaw()
+#### `call()`
 
-Execute a mounted Lua file synchronously, bypassing the execution lock.
-
-⚠️ Use only when async execution is not possible. Can cause race conditions if async operations are in flight.
+Call a named global Lua function directly under the execution lock.
 
 ```ts
-executeFileRaw<T>(file: string): T
+async call<T = unknown>(name: string, ...args: unknown[]): Promise<T>
 ```
 
-#### loadModule()
+#### `executeFile()` / `executeFileRaw()`
 
-Pre-load code as a Lua module for `require()`.
+Execute a file mounted in the virtual filesystem. `executeFile()` accepts optional arguments exposed as the `args` global.
+
+```ts
+async executeFile<T = unknown>(file: string, ...args: unknown[]): Promise<T>
+executeFileRaw<T = unknown>(file: string): T
+```
+
+#### `mountFile()`
+
+Mount source text into Wasmoon's in-memory Lua filesystem.
+
+```ts
+async mountFile(file: string, content: string): Promise<void>
+```
+
+#### `loadModule()`
+
+Evaluate Lua module code and register its return value in `package.loaded[name]` for `require(name)`.
 
 ```ts
 async loadModule(name: string, code: string): Promise<void>
 ```
 
-#### loadCommon()
+#### `loadCommon()`
 
-Load the `common.lua` utility library as the `"common"` module.
+Load the bundled `common.lua` library as the `"common"` module. Pass `true` to also inject `Detour`, `OnlyRunOnce`, `ReadOnly`, and `Class` into `_G`.
 
 ```ts
 async loadCommon(injectGlobals?: boolean): Promise<void>
 ```
 
-If `injectGlobals` is `true`, also injects `Detour`, `OnlyRunOnce`, `ReadOnly`, and `Class` into `_G`.
-
 ---
 
-### Globals
+### Globals & function handles
 
-#### Get()
+#### `Get()`
 
-Read a value from the Lua global namespace using a dot-delimited path.
+Read a flat global or dot-delimited table path from `_G`. `null` values from Wasmoon are normalized to `undefined`.
 
 ```ts
-Get<K extends keyof TGlobals>(path: K): Promise<TGlobals[K]>
+Get<K extends keyof TGlobals & string>(path: K): Promise<TGlobals[K]>
 Get<T = unknown>(path: string, defaultValue?: T): Promise<T | undefined>
 ```
 
-- Flat keys (no dots) → synchronous `_G` lookup
-- Dotted keys → async table traversal
-- `null` from wasmoon is normalized to `undefined` for consistency
-- Flat-key access is lock-free (synchronous); dotted-path access acquires the execution lock
+#### `Set()`
 
-**Example:**
-```ts
-const max = await bridge.Get<number>('config.limits.max');
-const version = await bridge.Get('appName');
-const missing = await bridge.Get('config.foo', 'fallback'); // 'fallback'
-```
-
-> **Heuristic:** `Get` distinguishes flat from dotted paths by checking for a `.` character. A key like `"my.key"` is interpreted as a nested path `_G.my.key`, not a literal key with a dot. If you need a key with a literal dot, use `execute("return _G['my.key']")` or `call`.
-
-#### Set()
-
-Write a value into the Lua global namespace using a dot-delimited path.
+Write a flat global or dot-delimited table path into `_G` (creating intermediate tables automatically). `LuaClass` instances are auto-installed on flat paths. Rejects `__proto__`, `constructor`, and `prototype` path segments.
 
 ```ts
 async Set(path: string, value: unknown): Promise<void>
 ```
 
-- Flat keys → synchronous `_G` write
-- Dotted keys → async table traversal with auto-created intermediate tables
-- `LuaClass` instances are auto-detected and installed with proper metatable behavior (flat paths only)
+#### `GetFunction()`
 
-**Example:**
-```ts
-await bridge.Set('x', 42);
-await bridge.Set('config.limits.max', 200);
-await bridge.Set('MyLib', myLuaClass); // LuaClass auto-install
-```
-
-#### GetFunction()
-
-Get a callable handle to a Lua global function.
+Create a fresh wrapper that resolves and calls a global Lua function by name on each invocation.
 
 ```ts
 GetFunction<T extends (...args: any[]) => unknown>(name: string): T
 ```
 
-Returns a fresh JS wrapper each call (no caching). The wrapper resolves the function name at call time, so it reflects Lua state mutations between calls.
+#### `GetMethod()`
 
-**Example:**
-```ts
-const add = bridge.GetFunction<(a: number, b: number) => number>('add');
-const sum = await add(40, 2); // 42
-```
-
-#### GetMethod()
-
-Get a callable handle to a Lua method with `self` binding.
+Create a callable handle that resolves the parent table on each call and passes it as `self` (matching `obj:method(...)`).
 
 ```ts
 GetMethod<T extends (...args: any[]) => unknown>(path: string): T
 ```
 
-For dotted paths like `"game.getPlayer"`, the parent table (`_G.game`) is resolved fresh each call and passed as the first argument (`self`), matching Lua's `obj:method(args)` calling convention. For flat names, behaves identically to `GetFunction`.
+#### `SetFunction()` / `SetMethod()`
 
-**Example:**
-```ts
-const getPlayer = bridge.GetMethod<(id: number) => string>('game.getPlayer');
-const name = await getPlayer(42);
-// calls _G.game.getPlayer(_G.game, 42)
-```
-
-#### SetFunction()
-
-Set a JS function as a Lua global.
+Async convenience wrappers over `Set()` for binding JS functions to globals or nested tables.
 
 ```ts
-SetFunction<T extends (...args: any[]) => unknown>(name: string, fn: T): void
+async SetFunction<T extends (...args: any[]) => unknown>(name: string, fn: T): Promise<void>
+async SetMethod<T extends (...args: any[]) => unknown>(path: string, fn: T): Promise<void>
 ```
 
-Thin wrapper around `Set` for documentation clarity.
+#### Deprecated global methods
 
-#### SetMethod()
-
-Set a JS function as a method on a Lua table.
-
-```ts
-SetMethod<T extends (...args: any[]) => unknown>(path: string, fn: T): void
-```
-
-Thin wrapper around `Set` for documentation clarity.
-
----
-
-### Deprecated methods
-
-The following methods are **deprecated** and will be removed in a future version. Use the `Get`/`Set` family instead.
-
-| Deprecated | Replacement |
-|---|---|
-| `getGlobal()` | `Get()` |
-| `setGlobal()` | `Set()` |
-| `setGlobals()` | `Set()` (individual calls) |
-| `getDeep()` | `Get()` |
-| `setDeep()` | `Set()` |
-| `setField()` | `Set("table.field", value)` |
+`getGlobal()`, `setGlobal()`, `setGlobals()`, `getDeep()`, `setDeep()`, and `setField()` are deprecated; use `Get()` and `Set()`.
 
 ---
 
 ### Events
 
-#### on()
-
-Register an event listener. Returns an unsubscribe function.
+#### `on()` / `off()` / `emit()`
 
 ```ts
-on<K extends keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>): () => boolean
-on(event: string, handler: EventHandler): () => boolean
-```
+on<K extends keyof TEvents & string>(event: K, handler: EventHandler<TEvents[K]>): () => boolean
+on(event: string, handler: EventHandler<any[]>): () => boolean
 
-#### off()
+off<K extends keyof TEvents & string>(event: K, handler: EventHandler<TEvents[K]>): boolean
+off(event: string, handler: EventHandler<any[]>): boolean
 
-Unregister a previously registered listener.
-
-```ts
-off<K extends keyof TEvents>(event: K, handler: EventHandler<TEvents[K]>): boolean
-off(event: string, handler: EventHandler): boolean
-```
-
-#### emit()
-
-Emit an event to all registered listeners. Returns the number of handlers invoked.
-
-```ts
-emit<K extends keyof TEvents>(event: K, ...args: TEvents[K]): number
+emit<K extends keyof TEvents & string>(event: K, ...args: TEvents[K]): number
 emit(event: string, ...args: unknown[]): number
 ```
 
@@ -357,9 +298,9 @@ emit(event: string, ...args: unknown[]): number
 
 ### Scoped execution
 
-#### useEnvironment()
+#### `useEnvironment()`
 
-Create an isolated execution scope backed by a JavaScript object.
+Create an isolated `LuaExecutionContext` backed by `env`. Reads check `env` first then `_G`; writes always go to `env`.
 
 ```ts
 async useEnvironment<TEnv extends Record<string, unknown>>(
@@ -368,57 +309,31 @@ async useEnvironment<TEnv extends Record<string, unknown>>(
 ): Promise<LuaExecutionContext<TEnv>>
 ```
 
-Returns a scope object with `execute`, `executeFile`, `eval`, `call`, `mountFile`, `Get`, `Set`, `has`, `delete`, `keys`, `assign`, and `clear` methods.
-
 ---
 
-### Print capture
+### Diagnostics & memory
 
-#### onPrint()
+#### `onPrint()`
 
-Redirect or restore Lua `print()` output.
+Capture Lua `print()` output (arguments joined with `\t`) or pass `null` to restore default output.
 
 ```ts
 onPrint(callback: ((message: string) => void) | null): void
 ```
 
-Pass a callback to capture Lua `print()` output. Pass `null` to restore the original `print()`.
+#### `getMemoryUsed()` / `getMemoryMax()` / `setMemoryMax()`
 
----
-
-### Memory management
-
-#### getMemoryUsed()
-
-Get current Lua memory usage in bytes. Requires `traceAllocations: true` for accurate tracking.
+Inspect or cap Lua heap usage in bytes (`traceAllocations: true` required for accurate tracking).
 
 ```ts
 getMemoryUsed(): number
-```
-
-#### getMemoryMax()
-
-Get the current memory cap, or `undefined` if no limit is set.
-
-```ts
 getMemoryMax(): number | undefined
-```
-
-#### setMemoryMax()
-
-Set a hard memory cap. When exceeded, Lua allocations fail with OOM.
-
-```ts
 setMemoryMax(max: number | undefined): void
 ```
 
----
+#### `dumpStack()`
 
-### Debugging
-
-#### dumpStack()
-
-Dump the current Lua call stack to the console (or custom logger).
+Print the current Lua stack via `console.log` or a custom logger.
 
 ```ts
 dumpStack(log?: (...data: unknown[]) => void): void
@@ -426,151 +341,9 @@ dumpStack(log?: (...data: unknown[]) => void): void
 
 ---
 
-### Lifecycle loop
+## Built-in Lua `async()` helper
 
-#### start()
-
-Start the lifecycle loop: init, run `init.lua`, call `OnInit()`, begin `Update(dt)` loop.
-
-```ts
-async start(options?: RuntimeStartOptions): Promise<void>
-```
-
-#### shutdown()
-
-Stop the loop, call `OnShutdown()`, and close the runtime.
-
-```ts
-async shutdown(): Promise<void>
-```
-
-#### startMainLoop()
-
-Start the update loop independently of lifecycle hooks.
-
-```ts
-startMainLoop(intervalMs?: number): boolean
-```
-
-Returns `true` if started, `false` if already running.
-
-#### stopMainLoop()
-
-Stop the update loop.
-
-```ts
-stopMainLoop(): boolean
-```
-
-Returns `true` if was running, `false` if wasn't.
-
----
-
-### VFS
-
-#### mountFile()
-
-Mount a file into the virtual filesystem.
-
-```ts
-async mountFile(file: string, content: string): Promise<void>
-```
-
----
-
-## LuaClass
-
-A fluent builder for creating Lua tables with metatable behaviors.
-
-```ts
-class LuaClass {
-  constructor(params: { name?: string });
-
-  // Builder methods
-  method(name: string, fn: Function): this;
-  value(name: string, val: unknown): this;
-  callable(): this;
-  call<TArgs extends unknown[]>(handler: (...args: TArgs) => unknown): this;
-  readonly(): this;
-  index(handler: (self: any, key: string) => unknown): this;
-  newIndex(handler: (self: any, key: string, value: unknown) => void): this;
-
-  // Installation
-  install(engine: LuaEngineLike, name: string): Promise<void>;
-  installSync(engine: LuaEngineLike, name: string): void;
-}
-```
-
----
-
-## LuaBindings / @LuaBinder / @LuaBinding
-
-```ts
-// Base class for binding modules
-class LuaBindings {
-  constructor(ctx: BindingContext);
-  ctx: BindingContext;
-  install(engine: LuaEngine): Promise<void>;
-  close(): void;
-}
-
-// Decorators
-function LuaBinder(options: LuaBinderOptions): ClassDecorator;
-function LuaBinding(options: LuaBindingOptions): MethodDecorator;
-function LuaCall(options?: LuaBindingOptions): MethodDecorator;
-function LuaIndex(options?: LuaBindingOptions): MethodDecorator;
-function LuaNewIndex(options?: LuaBindingOptions): MethodDecorator;
-function bindingDocs(bindingClass: LuaBindingClass): LuaBindingDocs;
-```
-
-`bindingDocs()` returns `{ className, namespace?, readonly, callable, methods }`. Each method entry includes its Lua name, source method name, role (`method`, `call`, `index`, or `newIndex`), and any supplied description, arguments, return type, and documentation flags.
-
-### LuaBinderOptions
-
-```ts
-{
-  namespace?: string;    // Lua namespace (omit for _G)
-  readonly?: boolean;    // Reject writes to namespace table (requires namespace)
-  callable?: boolean;    // Make namespace callable
-  hooks?: {
-    before?: (methodName: string, args: unknown[]) => void | Promise<void>;
-    after?: (methodName: string, args: unknown[], result: unknown) => void | Promise<void>;
-    error?: (methodName: string, args: unknown[], error: unknown) => void | Promise<void>;
-  };
-}
-```
-
-Hooks receive the Lua-visible method name and Lua arguments as an array. `after` runs after asynchronous binding results settle and receives the result. `error` runs when the before hook, binding, or after hook throws or rejects. If the error hook fails, the original error is rethrown.
-
-### LuaBindingOptions
-
-```ts
-{
-  name?: string;                       // Name in Lua (defaults to JS name)
-  description?: string;                // Generated documentation
-  args?: Array<{ name: string; type: unknown }>;  // Arg descriptors
-  returnType?: unknown;                // Return type descriptor
-  isMethod?: boolean;                  // Documentation metadata for Lua : call style
-  isAsync?: boolean;                   // Documentation metadata indicating a Promise return
-}
-
-// LuaBindingDocs describes namespace/class options and each method's source
-// name, Lua name, role, description, argument metadata, and return metadata.
-```
-
-### BindingContext
-
-```ts
-{
-  bridge: LuaBridge;           // Full bridge instance
-}
-```
-
-`withExecutionLock()` retains its no-argument callback contract. Nested bridge calls inside the callback can use the original bridge instance.
-
-### Lua `async()` callback helper
-
-Every bridge runtime installs a global Lua `async(callback)` helper. Wrap a Lua callback with it when JavaScript invokes that callback and the callback may call `:await()`:
+Every bridge runtime installs a global Lua `async(callback)` helper (no `loadCommon()` required). Wrap Lua callbacks passed to JavaScript APIs (such as `timers.setTimeout`) whenever the callback uses `:await()`:
 
 ```lua
 timers.setTimeout(async(function()
@@ -579,92 +352,80 @@ timers.setTimeout(async(function()
 end), 1000)
 ```
 
-Direct Lua-to-JavaScript Promise awaiting remains supported. `async()` adapts the opposite direction by running the callback in a Lua coroutine and returning a Promise to JavaScript.
+---
+
+## `LuaClass`
+
+Fluent builder for Lua tables with custom metatables:
+
+```ts
+class LuaClass {
+  constructor(options?: { name?: string });
+
+  method(name: string, fn: (...args: any[]) => unknown): this;
+  value(key: string, val: unknown): this;
+  readonly(v?: boolean): this;
+  callable(v?: boolean): this;
+  call<TArgs extends unknown[]>(handler: (...args: TArgs) => unknown): this;
+  index(handler: (self: any, key: string) => any): this;
+  newIndex(handler: (self: any, key: string, value: any) => void): this;
+
+  install(lua: LuaEngineLike, name: string): Promise<void>;
+  installSync(lua: LuaEngineLike, name: string): void;
+}
+```
 
 ---
 
-## BridgeError
+## `LuaBindings` & decorators
 
-Structured error thrown by all bridge operations.
+```ts
+class LuaBindings {
+  constructor(ctx: BindingContext);
+  readonly ctx: BindingContext;
+  install(engine: LuaEngineLike): Promise<void>;
+  close(): void;
+}
+
+function LuaBinder(options: LuaBinderOptions): <T extends BindingConstructor>(constructor: T) => void;
+function LuaBinding(options?: LuaBindingOptions): LuaMethodDecorator;
+function LuaCall(options?: LuaBindingOptions): LuaMethodDecorator;
+function LuaIndex(options?: LuaBindingOptions): LuaMethodDecorator;
+function LuaNewIndex(options?: LuaBindingOptions): LuaMethodDecorator;
+function bindingDocs(bindingClass: LuaBindingClass): LuaBindingDocs;
+```
+
+See [Configuration](/reference/configuration#luabinderoptions) for `LuaBinderOptions` and `LuaBindingOptions`.
+
+---
+
+## `BridgeError` & `ErrorCodes`
 
 ```ts
 class BridgeError extends Error {
-  readonly name: "BridgeError";
+  override readonly name = "BridgeError";
   readonly code: ErrorCode;
-  readonly cause?: unknown;
+  override readonly cause?: unknown;
   constructor(message: string, code: ErrorCode, cause?: unknown);
 }
 ```
 
----
-
-## ErrorCodes
-
-```ts
-const ErrorCodes = {
-  EXECUTION:    "LUA_EXECUTION_ERROR",
-  SYNTAX:       "LUA_SYNTAX_ERROR",
-  CALL:         "LUA_CALL_ERROR",
-  FILE:         "LUA_FILE_ERROR",
-  MODULE:       "LUA_MODULE_ERROR",
-  ENVIRONMENT:  "LUA_ENVIRONMENT_ERROR",
-  SET_GLOBAL:   "LUA_SET_GLOBAL_ERROR",
-  GET_GLOBAL:   "LUA_GET_GLOBAL_ERROR",
-  MEMORY:       "LUA_MEMORY_ERROR",
-  NOT_INITIALIZED: "BRIDGE_NOT_INITIALIZED",
-  START:        "BRIDGE_START_ERROR",
-  SHUTDOWN:     "BRIDGE_SHUTDOWN_ERROR",
-  CLOSE:        "BRIDGE_CLOSE_ERROR",
-  CANCELLED:    "OPERATION_CANCELLED",
-} as const;
-```
+See [Error Codes](/reference/error-codes) for the full list of constants.
 
 ---
 
-## Types
-
-### LuaBridgeOptions
+## `LuaExecutionContext`
 
 ```ts
-{
-  // Runtime options
-  openStandardLibs?: boolean;        // default: true
-  injectObjects?: boolean;           // default: true
-  enableProxy?: boolean;             // default: true
-  traceAllocations?: boolean;        // default: false
-  functionTimeout?: number;          // default: 1000
-
-  // Bridge options
-  mainLoopIntervalMs?: number;       // default: 16
-  wasmUri?: string;
-  bindings?: LuaBindingFactory[];
-  files?: Record<string, string>;
-}
-```
-
-### LuaBridgeGlobals
-
-```ts
-Record<string, unknown>
-```
-
-### LuaBridgeEventMap
-
-```ts
-Record<string, unknown[]>
-```
-
-### LuaExecutionContext
-
-```ts
-{
+interface LuaExecutionContext<TEnv extends Record<string, unknown> = Record<string, unknown>> {
   readonly environment: TEnv;
-  execute<T>(code: string, ...args: unknown[]): Promise<T>;
-  executeFile<T>(file: string, ...args: unknown[]): Promise<T>;
+  execute<T = unknown>(code: string, ...args: unknown[]): Promise<T>;
+  executeFile<T = unknown>(file: string, ...args: unknown[]): Promise<T>;
   mountFile(path: string, content: string): Promise<void>;
-  eval<T>(expression: string): Promise<T>;
-  call<T>(name: string, ...args: unknown[]): Promise<T>;
-  Get<T>(key: string): T;
+  eval<T = unknown>(expression: string): Promise<T>;
+  call<T = unknown>(name: string, ...args: unknown[]): Promise<T>;
+
+  Get<T = unknown>(key: string): T;
   Set(key: string, value: unknown): void;
   has(key: string): boolean;
   delete(key: string): boolean;
